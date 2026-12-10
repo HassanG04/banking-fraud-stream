@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Fraud Monitor · Live operations</title>
+  <link rel="stylesheet" href="/app.css"><script defer src="/app.js"></script>
+</head>
+<body>
+  <header><div class="wrap brand"><span class="mark" aria-hidden="true">≋</span> Fraud Monitor <span class="status" role="status" id="status">Connecting</span></div></header>
+  <main class="wrap">
+    <div class="heading"><div><h1>Transaction monitoring</h1><p id="context">Synthetic transaction stream · Refreshes every 2 seconds</p></div>
+      <label>Time window <select id="window"><option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="30">30 minutes</option></select></label></div>
+    <section class="metrics" aria-label="Window totals">
+      <article><h2>Transactions</h2><strong id="total">—</strong><small>Scored in window</small></article>
+      <article><h2>Fraud alerts</h2><strong id="alerts">—</strong><small id="rate">Awaiting activity</small></article>
+      <article><h2>Flagged amount</h2><strong id="amount">—</strong><small>Value selected for review</small></article>
+      <article><h2>Urgent reviews</h2><strong id="urgent">—</strong><small>Model score ≥ 0.90</small></article>
+    </section>
+    <div class="grid">
+      <section class="panel"><h2>Transaction activity</h2><p>Transactions per minute · current minute in progress</p>
+        <div class="legend"><i></i> All transactions <i class="alert"></i> Flagged subset</div>
+        <div id="chart" role="img" aria-label="Waiting for activity data"></div>
+        <div class="axis"><span id="start"></span><span id="end"></span></div></section>
+      <section class="panel"><h2>Review workload</h2><p>Recommended next step by model score</p>
+        <div class="work"><span class="dot high"></span><div><b>Urgent</b><small>Verify with the cardholder</small></div><strong id="mUrgent">—</strong></div>
+        <div class="work"><span class="dot mid"></span><div><b>Review</b><small>Inspect transaction context</small></div><strong id="mReview">—</strong></div>
+        <div class="work"><span class="dot low"></span><div><b>Routine</b><small>Continue monitoring</small></div><strong id="mRoutine">—</strong></div></section>
+    </div>
+    <section class="panel ledger"><div class="table-head"><div><h2 id="table-title">Priority queue</h2><p id="table-note">Highest-scoring alerts in the selected window</p></div>
+      <div class="tabs" aria-label="Transaction view"><button aria-pressed="true" id="queue">Priority queue</button><button aria-pressed="false" id="feed">Live feed</button></div></div>
+      <div class="scroll"><table><thead><tr><th>Received</th><th>Transaction</th><th>Amount</th><th>Score</th><th>Priority</th><th>Recommended action</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+    <footer><span id="model">Waiting for model output</span><span id="quality">Rejected records —</span><span id="updated">Waiting for first snapshot</span></footer>
+  </main>
+</body></html>
