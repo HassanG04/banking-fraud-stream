@@ -1,0 +1,80 @@
+name: fraud-stream
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/app.Dockerfile
+  image: fraud-stream-app:local
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: LogAppendTime
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
+      interval: 10s
+      timeout: 8s
+      retries: 15
+  topic:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/opt/kafka/bin/kafka-topics.sh"]
+    command: ["--bootstrap-server", "kafka:9092", "--create", "--if-not-exists", "--topic", "transactions", "--partitions", "2", "--replication-factor", "1"]
+  mongo:
+    image: mongo:7.0
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+  producer:
+    <<: *app
+    command: ["python", "producer.py"]
+    depends_on:
+      topic:
+        condition: service_completed_successfully
+  processor:
+    build:
+      context: .
+      dockerfile: docker/spark.Dockerfile
+    environment:
+      PHASE1_MODEL: ${PHASE1_MODEL:-}
+    volumes:
+      - stream-state:/state
+      - ./models:/models:ro
+    depends_on:
+      topic:
+        condition: service_completed_successfully
+      mongo:
+        condition: service_healthy
+  dashboard:
+    <<: *app
+    command: ["python", "dashboard.py"]
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      mongo:
+        condition: service_healthy
+volumes:
+  kafka-data:
+  mongo-data:
+  stream-state:
