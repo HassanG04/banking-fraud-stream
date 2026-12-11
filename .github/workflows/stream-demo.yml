@@ -1,0 +1,22 @@
+name: Streaming demo
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  end-to-end:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and start the stack
+        run: |
+          docker compose config --quiet
+          docker compose up --build -d
+      - name: Trace scored, duplicate and rejected transactions
+        run: docker compose exec -T producer python demo.py --smoke
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose logs --tail=100
+      - name: Stop the stack
+        if: always()
+        run: docker compose down
