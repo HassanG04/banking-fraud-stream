@@ -2,7 +2,98 @@
 
 A live fraud-review dashboard for the Phase 1 banking fraud project. A transaction simulator publishes JSON to Kafka. Spark Structured Streaming scores each event with MLlib and writes the result to MongoDB. The browser refreshes the MongoDB-backed dashboard every two seconds.
 
-## Run the demo
+## Phase 2 deliverables
+
+| Requirement | Implementation |
+| --- | --- |
+| Public GitHub repository | [HassanG04/banking-fraud-stream](https://github.com/HassanG04/banking-fraud-stream), branch `main` |
+| Kafka streaming pipeline | [producer.py](app/producer.py) → Kafka → [Spark Structured Streaming + MLlib](app/stream.py) → MongoDB |
+| Real-time dashboard | [Dashboard API](app/dashboard.py) and [browser UI](app/static/index.html), refreshed every two seconds from stored scores |
+| Insights and corrective actions | Transaction volume, alert rate, flagged value, urgent workload, priority queue and suggested analyst actions |
+| Reproducible setup | [compose.yaml](compose.yaml) and [Docker images](docker/) |
+| Small code demo and verification | [demo.py](app/demo.py), the presentation below, and [GitHub Actions smoke test](https://github.com/HassanG04/banking-fraud-stream/actions/workflows/stream-demo.yml) |
+
+```mermaid
+flowchart LR
+    P[Python transaction producer] --> K[Kafka: transactions topic]
+    K --> S[Spark Structured Streaming / MLlib]
+    S --> M[MongoDB: scores and rejected records]
+    M --> A[Python dashboard API]
+    A --> D[Browser dashboard: 2-second refresh]
+```
+
+The source events are synthetic, but Kafka ingestion, Spark scoring, MongoDB writes and dashboard reads run through the actual services. No separate website hosting is required. The dashboard is a local web application.
+
+## Run on Windows 11
+
+### 1. Prepare Docker
+
+Install [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/), using its [WSL 2 backend](https://docs.docker.com/desktop/features/wsl/). Complete any WSL installation or restart requested by Docker. Open Docker Desktop and wait until the engine is running. Use **Linux containers**, not Windows containers.
+
+Allow roughly 4 GB of available Docker memory for this small demo; more helps with the initial build. Internet access is required for container images, Python packages and the Spark Kafka connector. Python, Java, Kafka, Spark and MongoDB do **not** need separate installation on Windows.
+
+Open **PowerShell** and check:
+
+```powershell
+docker version
+docker compose version
+docker info --format '{{.OSType}}'
+```
+
+`docker version` must include a Server section, and the last command must print `linux`. If the engine is stopped, open Docker Desktop before continuing.
+
+### 2. Get the project
+
+With Git installed:
+
+```powershell
+git clone https://github.com/HassanG04/banking-fraud-stream.git
+cd banking-fraud-stream
+```
+
+Alternatively, select **Code → Download ZIP** on GitHub, extract it, and open PowerShell inside the extracted `banking-fraud-stream-main` folder. In either case, `Get-ChildItem compose.yaml` must find the file in your current folder.
+
+### 3. Start the stack
+
+```powershell
+docker compose config --quiet
+docker compose up --build -d
+docker compose ps -a
+```
+
+The first build can take several minutes, depending on the connection and machine. Kafka and MongoDB should become healthy; `producer`, `processor` and `dashboard` should be running. `topic` is a one-time initializer and should show **Exited (0)**.
+
+### 4. Open the real-time dashboard
+
+Open **http://localhost:8501** in your browser. Wait for the first scored batch; the processor trains its small demo model at startup. The status should become **Live**, and the live feed and counts should change without reloading the page. Switch between **Priority queue** and **Live feed**, and try the 5-, 10- and 30-minute windows.
+
+Only the dashboard port is published, and only on your own machine. The other services communicate over Docker's internal network.
+
+### 5. Run the code demonstration and smoke test
+
+Run these from the same project folder in a second PowerShell window if needed:
+
+```powershell
+# Publish two traceable cases and show their Kafka offsets and stored model scores.
+docker compose exec -T producer python demo.py
+
+# Also test duplicate handling, malformed-record quarantine and the dashboard API.
+docker compose exec -T producer python demo.py --smoke
+```
+
+Both commands should finish with `Dashboard snapshot:` and exit successfully. With the default model, the typical case must be **Routine** and the unusual case **Urgent**. The smoke test exits with an error if its checks fail. It can wait up to three minutes per processing check.
+
+### 6. Stop or restart
+
+```powershell
+docker compose down
+# Start again later; existing Kafka, MongoDB and checkpoint volumes are retained.
+docker compose up -d
+```
+
+To intentionally erase all demo history and checkpoints for a clean demonstration, use `docker compose down --volumes`, then start again. This deletes this Compose project's named volumes; it is not needed for an ordinary stop.
+
+## Quick start on Linux or macOS
 
 Install Docker with Compose and start its Linux container engine. Allow about 4 GB of Docker memory. The first build needs internet access for images, Python packages and Spark’s Kafka connector.
 
@@ -68,3 +159,19 @@ docker compose down
 ```
 
 The smoke command sends two identifiable cases, a duplicate and a malformed event. It checks first-offset preservation, the bundled model’s expected priorities, quarantine and the dashboard API. It waits up to three minutes per processing check and exits with an error on failure. The `topic` service is a one-time initializer and should exit with status 0. If Compose cannot reach the daemon, start Docker Desktop’s Linux engine before running the stack.
+
+The [Streaming demo workflow](https://github.com/HassanG04/banking-fraud-stream/actions/workflows/stream-demo.yml) builds the stack on a GitHub-hosted Linux runner and runs the same smoke test. A green run is end-to-end evidence for the commit shown on that run. A queued or running workflow is not a passing result.
+
+| Symptom | What to check |
+| --- | --- |
+| `docker` is not recognized | Install Docker Desktop, then reopen PowerShell. |
+| Cannot find `dockerDesktopLinuxEngine` or cannot connect to the daemon | Start Docker Desktop; wait for its Linux engine, then rerun `docker version`. |
+| `no configuration file provided` | Change into the extracted/cloned folder containing `compose.yaml`. |
+| Build fails while downloading packages or resolving Maven dependencies | Restore internet access, inspect the specific download error, then rerun `docker compose up --build -d`. |
+| Port 8501 is already in use | Stop the conflicting local service, or change the port mapping to `127.0.0.1:8502:8501` and browse to `http://localhost:8502`. |
+| Dashboard says Awaiting events or Stream delayed | Run `docker compose ps -a`, then `docker compose logs --tail=100 producer processor`. Initial model training takes time. |
+| Dashboard says Disconnected | Check `docker compose logs --tail=100 dashboard mongo`. |
+| A container exits or is killed | Inspect its logs and Docker's memory availability, then restart with `docker compose up -d`. |
+| Kafka offsets are unavailable after a long shutdown | Kafka retains data for 24 hours. For this disposable demo, a deliberate volume reset as described above starts a fresh stream. |
+
+The default synthetic model demonstrates the pipeline; it does not establish real-world fraud-detection performance. Recommended actions are displayed for an analyst and are not automatically executed. The Phase 1 notebook and fitted-model instructions above describe the separate model evaluation and optional integration.
