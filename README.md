@@ -5,6 +5,12 @@
 <h1 align="center">Banking Fraud Monitoring</h1>
 
 <p align="center">
+  <strong><a href="https://github.com/HassanG04/banking-fraud-stream/raw/refs/heads/main/docs/presentation/DS413-Credit-Fraud-Detection.pptx">Download the final DS413 presentation (.pptx)</a></strong>
+  &middot; <a href="#run-the-live-demo">Run the live demo</a>
+  &middot; <a href="#two-minute-live-presentation-walkthrough">Two-minute walkthrough</a>
+</p>
+
+<p align="center">
   <strong>End-to-end real-time banking fraud detection &amp; operational review platform</strong><br />
   Apache Kafka (KRaft) &middot; Apache Spark Structured Streaming + MLlib &middot; MongoDB &middot; Live Analyst Dashboard
 </p>
@@ -24,6 +30,7 @@
   <a href="#phase-2-deliverables">Deliverables</a> &middot;
   <a href="#system-architecture">Architecture</a> &middot;
   <a href="#real-time-dashboard">Live Dashboard</a> &middot;
+  <a href="#business-case">Business Case</a> &middot;
   <a href="#run-on-windows-11">Windows 11 Setup</a> &middot;
   <a href="#quick-start-on-linux-or-macos">Linux / macOS</a> &middot;
   <a href="#phase-1-offline-study-and-benchmarks">Phase 1 Study</a> &middot;
@@ -38,11 +45,50 @@ A live fraud-review dashboard and streaming ML pipeline built on top of the Phas
 
 ---
 
+## Run the live demo
+
+Start Docker Desktop in Linux container mode and wait for the engine to start. The first build needs internet access and can take several minutes. No separate Python, Java or Node installation is needed for the Docker demo.
+
+If you already have the project, open a terminal in the folder containing `compose.yaml` and skip the first two commands. Otherwise, run the full block in PowerShell or a Linux or macOS terminal.
+
+```sh
+git clone https://github.com/HassanG04/banking-fraud-stream.git
+cd banking-fraud-stream
+docker compose config --quiet
+docker compose up --build -d
+docker compose exec -T producer python demo.py --smoke
+```
+
+1. **Check the terminal.** The default demo scores the €34.50 payment as **Routine** and the €825 payment as **Urgent**. A successful smoke test prints `Feed advanced.` and `Dashboard snapshot:` before exiting with code 0.
+2. **Open [the dashboard](http://localhost:8501).** Look for **Live**, then select **Live feed**. New transaction IDs should appear without reloading the page. The browser checks every two seconds.
+3. **Present the two cases again.** Run `docker compose exec -T producer python demo.py` and compare the IDs in the terminal with the feed. Switch to **Priority queue** to see the recommended actions.
+4. **Stop the demo** with `docker compose down`. This keeps the stored data and checkpoints. Run `docker compose up -d` to resume.
+
+The dashboard container serves the frontend and API. To rebuild the web service and its dependencies while the rest of the stack is running, use `docker compose up -d --build dashboard`. See [Windows 11 setup](#run-on-windows-11) or [troubleshooting](#verification-and-troubleshooting) if a service fails to start.
+
+For a frontend-only rehearsal with Python 3, run `python app/dashboard.py --preview` and open [localhost:8502](http://localhost:8502). This separate **Preview** uses a simple rule on generated transactions in memory. It cannot validate Kafka, Spark, MongoDB or the trained model. Stop it with Ctrl+C.
+
+## Business case
+
+Card issuers and payment processors have to catch fraud quickly while keeping legitimate payments moving. The [EBA and ECB's 2025 payment fraud report](https://www.ecb.europa.eu/press/intro/publications/pdf/ecb.ebaecb202512.el.pdf#page=34) records €1.329 billion in 2024 fraud losses on cards issued in the EU/EEA. A review team has limited time. Unnecessary alerts cost staff time and can inconvenience legitimate customers.
+
+The offline Phase 1 study illustrates that tradeoff on 56,712 historical transactions, including 95 labeled frauds. The XGBoost threshold was selected using training predictions.
+
+| Decision threshold | Reviews | Frauds flagged | Legitimate payments flagged | Frauds missed |
+| --- | ---: | ---: | ---: | ---: |
+| 0.50 | 94 | 76 | 18 | 19 |
+| 0.72954 | 83 | 75 | 8 | 20 |
+
+The second policy saves 11 reviews and avoids 10 false alarms at the cost of missing one more fraud. It flags €12,136.79 of €16,574.58 in labeled fraud value. Actual savings depend on when investigators intervene, recoveries and who bears the loss. The live demonstration uses a different model and synthetic events. **Flagged amount** is the sum of transactions selected for review in the window, including potential false alarms.
+
+A possible business is a subscription for banks and fintechs with usage fees per thousand transactions screened. Offer the monitoring dashboard, integration and analyst support. Start a pilot alongside the existing fraud system, with human review and no automatic declines. Compare confirmed losses, false alerts per 10,000 legitimate transactions, analyst time and payment approval rates against the existing process. Estimate net benefit as incremental fraud losses prevented minus review, customer friction, integration and operating costs. A production pilot would need secure access, audit logs, outcome labels, monitoring for drift and validation on recent customer data.
+
 ## Phase 2 Deliverables
 
 | Requirement | Implementation |
 | --- | --- |
 | **Public GitHub repository** | [HassanG04/banking-fraud-stream](https://github.com/HassanG04/banking-fraud-stream), branch `main` |
+| **Final presentation** | [Credit Fraud Detection (PowerPoint, 16 slides)](docs/presentation/DS413-Credit-Fraud-Detection.pptx) |
 | **Kafka streaming pipeline** | [producer.py](app/producer.py) → Kafka (`transactions`) → [Spark Structured Streaming + MLlib](app/stream.py) → MongoDB |
 | **Real-time dashboard** | [Dashboard API](app/dashboard.py) and [browser UI](app/static/index.html), refreshed every 2 seconds from stored scores |
 | **Insights and corrective actions** | Transaction volume, alert rate, flagged value, urgent workload, priority queue, and suggested analyst actions |
@@ -80,6 +126,8 @@ banking-fraud-stream/
 │   ├── producer.py                            # Continuous Kafka producer (~2 transactions/sec)
 │   ├── stream.py                              # Spark Structured Streaming + MLlib scoring & MongoDB upsert
 │   ├── dashboard.py                           # HTTP API (/api/live) & static web server on port 8501
+│   ├── benchmark.py                           # Concurrent dashboard reads with and without caching
+│   ├── preview.py                             # Isolated UI rehearsal on port 8502
 │   ├── demo.py                                # Traceable presentation cases & end-to-end --smoke test
 │   └── static/
 │       ├── index.html                         # Fraud Monitor dashboard layout
@@ -89,7 +137,9 @@ banking-fraud-stream/
 │   ├── app.Dockerfile                         # Lightweight Python 3.11 image (producer & dashboard)
 │   └── spark.Dockerfile                       # PySpark 4.0.1 + OpenJDK 17 + Kafka connector baked in
 ├── docs/
-│   └── images/                                # Architecture, dashboard previews & Phase 1 benchmark figures
+│   ├── images/                                # Architecture, dashboard previews & Phase 1 benchmark figures
+│   └── presentation/
+│       └── DS413-Credit-Fraud-Detection.pptx  # Final course presentation
 ├── .github/workflows/
 │   └── stream-demo.yml                        # Automated CI build & end-to-end smoke test
 ├── BigData_Phase1_Fraud_Detection_Improved.ipynb  # Complete Phase 1 real-data, 3 GiB Spark & SHAP study
@@ -216,7 +266,7 @@ Open **[http://localhost:8501](http://localhost:8501)**. The dashboard initially
 docker compose exec producer python demo.py
 ```
 
-### Two-Minute Live Presentation Walkthrough
+## Two-Minute Live Presentation Walkthrough
 
 1. Open **Live feed** and watch the transaction count and per-minute bars update live. The orange segment inside each bar counts flagged alerts within total volume (including the current partial minute).
 2. Show the `publish` call in [producer.py](app/producer.py) and `readStream`, `score`, and `foreachBatch` in [stream.py](app/stream.py). Run `docker compose exec producer python demo.py` — it emits a typical **€34.50** transaction and an unusual **€825.00** transaction with unique IDs, then prints the acknowledged Kafka partition/offset, stored MongoDB scores, and live dashboard snapshot.
@@ -227,12 +277,16 @@ docker compose exec producer python demo.py
 
 ## Phase 1 Offline Study and Benchmarks
 
+To reproduce the study, open the notebook in a fresh Colab runtime with a GPU if available. Run the environment cell, restart the runtime if it requests that, then run the notebook in order. Leave `BD_QUICK` unset for the full experiment. The notebook verifies the source CSV checksum, generates the large dataset locally and exports `BigData_Phase1_Revised_Deliverables.zip` with measurements and figures. Keep the executed notebook and any required dataset separately. The report template has blank student and ID fields in `REPORT_META`. Fill these in for a named course submission. Running the dashboard does not require rerunning the notebook.
+
 The completed [Phase 1 notebook](BigData_Phase1_Fraud_Detection_Improved.ipynb) documents two explicitly separated studies:
 
 - **Study A (Real Banking Data):** Three classifiers evaluated on a leak-free, feature-group-stratified holdout of the **Worldline/ULB European cardholder dataset** (284,807 raw transactions; 492 frauds, 0.172%; 227,014 train / 56,712 test after deduplication with zero shared feature groups).
 - **Study B (Big Data Spark Scale):** Three PySpark MLlib classifiers trained and evaluated on a **3.02 GiB uncompressed CSV** synthetic dataset (**8,100,000 rows**; 6,479,078 train / 1,620,922 test; compressed Parquet 1.96 GB) generated by a class-conditional Gaussian mixture fit on real training rows only.
 
-This repository does not redistribute the original transaction CSV. The Phase 2 live simulator sends `Time`, `Amount` (EUR), anonymised PCA components `V1`–`V28`, a unique `transaction_id`, and `source`. Spark computes the exact 33 Phase 1 features in the same order (`V1`–`V28`, `Amount`, `relative_hour`, `relative_hour_sin`, `relative_hour_cos`, `Amount_log`). By default, Spark MLlib fits a small seeded logistic regression (`Demo MLlib LR v1`, 1,200 rows) at startup; labels never enter Kafka or scoring inputs.
+This repository does not redistribute the original transaction CSV. The Phase 2 live simulator sends `Time`, `Amount` (EUR), anonymised PCA components `V1`–`V28`, a unique `transaction_id`, and `source`. Spark computes the 33 Phase 1 features in the same order (`V1`–`V28`, `Amount`, `relative_hour`, `relative_hour_sin`, `relative_hour_cos`, `Amount_log`). By default, Spark MLlib fits a small seeded logistic regression (`Demo MLlib LR v1`, 1,200 rows) at startup. Labels never enter Kafka or scoring inputs.
+
+The source contains 1,081 duplicate rows and no missing values. After removing exact duplicates, 2,804 rows repeat an engineered feature vector. Grouping identical vectors before splitting keeps these repeats together. Both splits span nearly the same two days. The test measures performance on held-out transactions from that period and cannot establish future performance or independence by cardholder.
 
 ### Exploratory Data Analysis (Real Training Partition)
 
@@ -309,6 +363,16 @@ Controlled warm-runtime Spark experiments on the 8.1M-row dataset and verified C
   <img src="docs/images/phase1-cpu-vs-gpu.png" alt="CPU vs Tesla T4 CUDA GPU Timing Comparison" width="100%" />
 </p>
 
+### Optimizing the live dashboard
+
+The stream has two Kafka partitions and two local Spark execution threads. Each three-second trigger processes at most 500 offsets. Spark persists the parsed micro-batch for the valid and rejected branches, then releases it. The offline 32-partition result applies to a large batch aggregation. The live scoring path has no equivalent join or wide grouping.
+
+MongoDB filters by indexed receipt time before building the chart and the two bounded lists. One per-minute aggregation supplies both chart totals and review counts. The API shares each window's encoded snapshot for up to 0.5 seconds across viewers. Each window has its own lock and failed reads are retried on the next request.
+
+With the producer running, use `docker compose exec -T dashboard python benchmark.py` to compare ten concurrent reads of the 10-minute window. The benchmark includes MongoDB reads and JSON encoding, warms both paths, alternates order and reports five measured bursts per path. It excludes HTTP and browser rendering.
+
+In a local Windows 11 Docker Desktop run with the simulator active, median burst time fell from **13.79 ms** (13.74–17.48 ms) to **2.57 ms** (2.51–2.68 ms) with shared snapshots. This measures simultaneous readers of the same window. A single viewer polling every two seconds normally gets a fresh calculation. Across 100 recent stored transactions, median Kafka receipt to Spark's `scored_at` timestamp was **2.74 s** and the 95th percentile was **4.23 s**. MongoDB write completion and the next browser refresh add time. These are small demo measurements, not production capacity estimates.
+
 ### Model Explainability (SHAP — XGBoost on Real Holdout)
 
 Global feature attribution across a uniform representative sample of 1,500 real-test transactions (`TreeExplainer` in log-odds space, verified max additivity error `8.58e-6`) confirms **`V14`**, **`V4`**, **`V12`**, **`V8`**, **`V1`**, and **`V10`** as the dominant drivers, paired with local waterfall attributions for individual alerts.
@@ -368,7 +432,7 @@ docker compose logs --tail=60 processor
 docker compose down
 ```
 
-The `--smoke` check publishes two traceable transactions, a duplicate of the first transaction, and a malformed event. It verifies first-offset preservation, expected risk priorities for the bundled model, malformed-event quarantine in `fraud.rejected`, and a healthy live response from `/api/live`.
+The `--smoke` check publishes two traceable transactions, a duplicate of the first transaction, and a malformed event. It verifies first-offset preservation, expected risk priorities for the bundled model, malformed-event quarantine in `fraud.rejected`, consistent totals across all three dashboard windows and a fresh event arriving after the initial snapshot.
 
 The [Streaming demo workflow](https://github.com/HassanG04/banking-fraud-stream/actions/workflows/stream-demo.yml) builds this Compose stack on a GitHub-hosted Linux runner and executes `demo.py --smoke` end to end. A green workflow run provides end-to-end verification for that commit; a queued or in-progress run is not yet a passing result.
 
@@ -380,6 +444,7 @@ The [Streaming demo workflow](https://github.com/HassanG04/banking-fraud-stream/
 | Build fails downloading packages or resolving Maven dependencies | Restore internet access, inspect the download error, and rerun `docker compose up --build -d`. |
 | Port `8501` is already in use | Stop the conflicting local service, or update the port mapping in `compose.yaml` to `127.0.0.1:8502:8501` and open `http://localhost:8502`. |
 | Dashboard shows *Awaiting events* or *Stream delayed* | Run `docker compose ps -a` and `docker compose logs --tail=100 producer processor`. Initial Spark startup and model fitting take time. |
+| Producer exited after a Kafka timeout | Once `docker compose ps -a` shows Kafka as healthy, run `docker compose start producer` and repeat `docker compose exec -T producer python demo.py --smoke`. |
 | Dashboard shows *Disconnected* | Inspect `docker compose logs --tail=100 dashboard mongo`. |
 | A container exits or is OOM-killed | Check container logs and Docker memory allocation (~4 GB recommended), then restart with `docker compose up -d`. |
 | Kafka offsets unavailable after a long shutdown | Kafka retains data for 24 hours. Run `docker compose down --volumes` and `docker compose up -d` for a clean demo reset. |

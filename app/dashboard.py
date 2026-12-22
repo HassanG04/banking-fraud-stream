@@ -1,12 +1,13 @@
 import json
 import logging
+import sys
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from pymongo import MongoClient
-from pymongo.errors import PyMongoError
 from events import MONGO
 
 STATIC = Path(__file__).parent / "static"
@@ -14,10 +15,9 @@ FILES = {"/": ("index.html", "text/html"), "/app.css": ("app.css", "text/css"),
          "/app.js": ("app.js", "text/javascript")}
 ACTIONS = {"Urgent": "Verify with the cardholder", "Review": "Inspect transaction context",
            "Routine": "Continue monitoring"}
-db = MongoClient(MONGO, tz_aware=True, serverSelectionTimeoutMS=2500).fraud
 
 
-def snapshot(minutes):
+def snapshot(db, minutes):
     now = datetime.now(timezone.utc)
     # Include the current partial minute; all displayed buckets use Kafka append time.
     last = now.replace(second=0, microsecond=0)
@@ -27,8 +27,8 @@ def snapshot(minutes):
     facets = {
         "series": [{"$group": {"_id": {"$dateTrunc": {"date": "$received_at", "unit": "minute"}},
                                "total": {"$sum": 1}, "alerts": {"$sum": {"$cond": [flagged, 1, 0]}},
+                               "urgent": {"$sum": {"$cond": [{"$eq": ["$priority", "Urgent"]}, 1, 0]}},
                                "amount": {"$sum": {"$cond": [flagged, "$Amount", 0]}}}}],
-        "mix": [{"$group": {"_id": "$priority", "count": {"$sum": 1}}}],
         "feed": [{"$sort": {"received_at": -1, "_id": 1}}, {"$limit": 12}],
         "queue": [{"$match": {"priority": {"$in": ["Review", "Urgent"]}}},
                   {"$sort": {"score": -1, "received_at": -1}}, {"$limit": 8}]
@@ -43,9 +43,29 @@ def snapshot(minutes):
                        "alerts": row.get("alerts", 0)})
     for row in data["feed"] + data["queue"]:
         row["action"] = ACTIONS[row["priority"]]
-    return {"as_of": now, "series": series, "mix": {r["_id"]: r["count"] for r in data["mix"]},
+    alerts = sum(b["alerts"] for b in series)
+    urgent = sum(r["urgent"] for r in buckets.values())
+    mix = {"Urgent": urgent, "Review": alerts - urgent, "Routine": sum(b["total"] for b in series) - alerts}
+    return {"as_of": now, "series": series, "mix": mix,
             "flagged_amount": sum(r["amount"] for r in buckets.values()),
             "rejected": db.rejected.count_documents(window), "feed": data["feed"], "queue": data["queue"]}
+
+
+class SnapshotCache:
+    """Share a response across concurrent viewers of the same window."""
+    def __init__(self, read):
+        self.read = read
+        self.entries = {}
+        self.locks = {minutes: threading.Lock() for minutes in (5, 10, 30)}
+
+    def get(self, minutes):
+        with self.locks[minutes]:
+            expires, payload = self.entries.get(minutes, (0, None))
+            if time.monotonic() >= expires:
+                data = self.read(minutes)
+                payload = json.dumps(data, default=lambda dt: dt.isoformat(), allow_nan=False).encode()
+                self.entries[minutes] = time.monotonic() + 0.5, payload
+            return payload
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -60,11 +80,11 @@ class Handler(BaseHTTPRequestHandler):
         if minutes not in {"5", "10", "30"}:
             return self.send_error(400, "Choose 5, 10 or 30 minutes")
         try:
-            payload = json.dumps(snapshot(int(minutes)), default=lambda dt: dt.isoformat())
-            self.reply(200, "application/json", payload.encode())
-        except PyMongoError:
+            payload = self.server.snapshots.get(int(minutes))
+        except self.server.storage_error:
             logging.exception("Dashboard snapshot failed")
-            self.reply(503, "application/json", b'{"error":"Storage unavailable"}')
+            return self.reply(503, "application/json", b'{"error":"Storage unavailable"}')
+        self.reply(200, "application/json", payload)
 
     def reply(self, code, mime, body):
         self.send_response(code)
@@ -75,5 +95,21 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def serve(address, read, storage_error=OSError):
+    with ThreadingHTTPServer(address, Handler) as server:
+        server.snapshots = SnapshotCache(read)
+        server.storage_error = storage_error
+        server.serve_forever()
+
+
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 8501), Handler).serve_forever()
+    if sys.argv[1:] == ["--preview"]:
+        from preview import Preview
+        serve(("127.0.0.1", 8502), Preview(ACTIONS).snapshot)
+    elif len(sys.argv) == 1:
+        from pymongo import MongoClient
+        from pymongo.errors import PyMongoError
+        db = MongoClient(MONGO, tz_aware=True, serverSelectionTimeoutMS=2500).fraud
+        serve(("0.0.0.0", 8501), lambda minutes: snapshot(db, minutes), PyMongoError)
+    else:
+        raise SystemExit("Usage: python dashboard.py [--preview]")

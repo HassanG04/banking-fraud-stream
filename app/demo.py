@@ -4,6 +4,7 @@ import json
 import random
 import time
 import urllib.request
+from datetime import datetime
 
 from pymongo import MongoClient
 from events import MONGO, TOPIC, transaction
@@ -18,6 +19,21 @@ def wait_for(check, description, timeout=180):
             return result
         time.sleep(1)
     raise SystemExit(f"Timed out waiting for {description}. Inspect docker compose logs processor.")
+
+
+def read_dashboard(minutes):
+    with urllib.request.urlopen(f"http://dashboard:8501/api/live?minutes={minutes}", timeout=10) as response:
+        live = json.load(response)
+    if live.get("preview") or len(live["series"]) != minutes:
+        raise RuntimeError("Unexpected source or window size")
+    total = sum(b["total"] for b in live["series"])
+    alerts = sum(b["alerts"] for b in live["series"])
+    mix = live["mix"]
+    if total != sum(mix.values()) or alerts != mix.get("Urgent", 0) + mix.get("Review", 0):
+        raise RuntimeError("Dashboard chart and review totals disagree")
+    if any(r["priority"] == "Routine" or not r["action"] for r in live["queue"]):
+        raise RuntimeError("Invalid review queue")
+    return live
 
 
 def run(smoke):
@@ -57,10 +73,24 @@ def run(smoke):
         original = db.events.find_one({"_id": first_event["transaction_id"]})
         if original["offset"] != first_meta.offset:
             raise RuntimeError("Duplicate delivery replaced the original score")
-    with urllib.request.urlopen("http://dashboard:8501/api/live?minutes=10", timeout=10) as response:
-        live = json.load(response)
+    live = read_dashboard(10)
     if not live["feed"] or not any(b["total"] for b in live["series"]):
         raise RuntimeError("Dashboard has no live activity")
+    if smoke:
+        read_dashboard(5)
+        read_dashboard(30)
+        first = live["feed"][0]["received_at"]
+
+        def advancing():
+            current = read_dashboard(10)
+            if not current["feed"]:
+                return None
+            latest = current["feed"][0]["received_at"]
+            age = (datetime.fromisoformat(current["as_of"]) - datetime.fromisoformat(latest)).total_seconds()
+            if latest > first and 0 <= age < 20:
+                print(f"Feed advanced. Latest Kafka event age at snapshot: {age:.2f} s")
+                return current
+        live = wait_for(advancing, "a fresh dashboard event from the running producer", timeout=90)
     print("Dashboard snapshot:", live["as_of"], "| review workload:", live["mix"])
 
 

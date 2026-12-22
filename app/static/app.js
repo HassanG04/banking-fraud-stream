@@ -53,15 +53,20 @@ function draw(series) {
 }
 function render(data) {
   current = data;
+  if (data.preview) {
+    byId("context").textContent = "Preview only · Simulated cards and rule scores · Kafka, Spark and MongoDB are bypassed";
+  }
   const total = data.series.reduce((s,b) => s+b.total, 0), alerts = data.series.reduce((s,b) => s+b.alerts, 0);
   const latest = data.feed[0], age = latest ? Date.parse(data.as_of)-Date.parse(latest.received_at) : Infinity;
   const status = byId("status");
-  status.textContent = age < 20000 ? "●  Live" : latest ? "Stream delayed" : "Awaiting events";
+  status.textContent = age < 20000 ? (data.preview ? "●  Preview" : "●  Live") : latest ? "Stream delayed" : "Awaiting events";
   status.className = "status " + (age < 20000 ? "live" : "delayed");
   for (const [id,value] of Object.entries({total:number.format(total), alerts:number.format(alerts),
     urgent:number.format(data.mix.Urgent || 0), amount:money.format(data.flagged_amount),
     rate:total ? (100 * alerts / total).toFixed(1) + "% of transactions" : "No scored transactions",
-    quality:"Rejected records · " + data.rejected, updated:"Snapshot · " + clock(data.as_of,true),
+    quality:data.preview ? "In-memory simulation" : "Rejected records · " + data.rejected,
+    age:latest ? "Newest event at snapshot · " + Math.max(0, age / 1000).toFixed(1) + " s old" : "Waiting for events",
+    updated:"Snapshot · " + clock(data.as_of,true),
     model:latest ? "Latest model · " + latest.model : "Waiting for model output"})) byId(id).textContent = value;
   for (const key of ["Urgent","Review","Routine"]) byId("m"+key).textContent = number.format(data.mix[key] || 0);
   draw(data.series); showRows();
@@ -69,7 +74,8 @@ function render(data) {
 async function refresh() {
   const ticket = ++request;
   try {
-    const response = await fetch("/api/live?minutes=" + byId("window").value, {cache:"no-store"});
+    const response = await fetch("/api/live?minutes=" + byId("window").value,
+      {cache:"no-store", signal:AbortSignal.timeout(8000)});
     if (!response.ok) throw new Error("Unavailable");
     const data = await response.json();
     if (ticket === request) render(data);

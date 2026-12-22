@@ -4,4 +4,6 @@ __pycache__/
 models/
 checkpoints/
 adv_db.pdf
-banking-fraud-stream.zip
+banking-fraud-stream*.zip
+~$*.pptx
+~$*.docx
