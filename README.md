@@ -31,6 +31,8 @@
   <a href="#system-architecture">Architecture</a> &middot;
   <a href="#real-time-dashboard">Live Dashboard</a> &middot;
   <a href="#business-case">Business Case</a> &middot;
+  <a href="#business-model-canvas">Business Model</a> &middot;
+  <a href="#optimizing-the-live-dashboard">Dashboard Performance</a> &middot;
   <a href="#run-on-windows-11">Windows 11 Setup</a> &middot;
   <a href="#quick-start-on-linux-or-macos">Linux / macOS</a> &middot;
   <a href="#phase-1-offline-study-and-benchmarks">Phase 1 Study</a> &middot;
@@ -81,7 +83,13 @@ The offline Phase 1 study illustrates that tradeoff on 56,712 historical transac
 
 The second policy saves 11 reviews and avoids 10 false alarms at the cost of missing one more fraud. It flags €12,136.79 of €16,574.58 in labeled fraud value. Actual savings depend on when investigators intervene, recoveries and who bears the loss. The live demonstration uses a different model and synthetic events. **Flagged amount** is the sum of transactions selected for review in the window, including potential false alarms.
 
-A possible business is a subscription for banks and fintechs with usage fees per thousand transactions screened. Offer the monitoring dashboard, integration and analyst support. Start a pilot alongside the existing fraud system, with human review and no automatic declines. Compare confirmed losses, false alerts per 10,000 legitimate transactions, analyst time and payment approval rates against the existing process. Estimate net benefit as incremental fraud losses prevented minus review, customer friction, integration and operating costs. A production pilot would need secure access, audit logs, outcome labels, monitoring for drift and validation on recent customer data.
+### Business model canvas
+
+Banks and payment providers could pay a monthly subscription plus a fee per 1,000 transactions screened. The service would rank alerts for analysts and include integration and support.
+
+[![AASTMT business model canvas for credit card fraud detection. The nine sections cover customers, partners, operations, costs and revenue. The footer shows historical XGBoost results.](docs/images/AAST-Business-Model.png)](docs/images/AAST-Business-Model.png)
+
+**How to test the business case.** Run a pilot alongside the bank’s existing system. Analysts would review alerts without automatically declining payments. Compare confirmed losses, false alerts per 10,000 legitimate transactions, analyst time and payment approval rates. To estimate net benefit, subtract review, customer friction, integration and operating costs from the additional losses prevented. A pilot would need secure access, audit logs, outcome labels, drift monitoring and validation on recent customer data.
 
 ## Phase 2 Deliverables
 
@@ -137,7 +145,7 @@ banking-fraud-stream/
 │   ├── app.Dockerfile                         # Lightweight Python 3.11 image (producer & dashboard)
 │   └── spark.Dockerfile                       # PySpark 4.0.1 + OpenJDK 17 + Kafka connector baked in
 ├── docs/
-│   ├── images/                                # Architecture, dashboard previews & Phase 1 benchmark figures
+│   ├── images/                                # Business model, dashboard, benchmarks and model explanations
 │   └── presentation/
 │       └── DS413-Credit-Fraud-Detection.pptx  # Final course presentation
 ├── .github/workflows/
@@ -295,12 +303,34 @@ The source contains 1,081 duplicate rows and no missing values. After removing e
 </p>
 
 <details>
-<summary>View top 6 discriminating PCA features (KS separation) &amp; synthetic dataset diagnostics</summary>
+<summary>Explore the 28 anonymized features and the six that best separate the classes</summary>
+
+Blue shows legitimate payments and orange shows fraud. The notebook clips the extreme tails for this display. The histograms compare the shapes of the distributions, so their heights do not show how often fraud occurs.
+
+![Histograms of V1 through V28 for legitimate and fraudulent training payments](docs/images/phase1-eda-distributions.png)
 
 <p align="center">
   <img src="docs/images/phase1-eda-top-features.png" alt="Top 6 KS-Discriminating PCA Features: V14, V10, V12, V4, V11, V17" width="100%" />
 </p>
 <p align="center"><em>Top 6 features separating fraud from legitimate transactions by Kolmogorov–Smirnov statistic (V14 KS = 0.844, V10 = 0.803, V12 = 0.788, V4 = 0.767).</em></p>
+
+</details>
+
+<details>
+<summary>Explore correlations and the fraud rate by elapsed hour</summary>
+
+The heatmap includes the 28 anonymized features, the payment amount, the engineered features and the fraud label. Red indicates positive correlation and blue indicates negative correlation.
+
+![Correlation heatmap for the real training data, including amount, log amount and relative time features](docs/images/phase1-eda-correlations.png)
+
+The fraud rate peaks at relative hour 2 in this training sample. The dataset records elapsed seconds, so this peak cannot be assigned to a particular time of day.
+
+![Fraud fraction over a relative 24-hour cycle, with the largest peak near 1.6 percent at relative hour 2](docs/images/phase1-eda-relative-hour.png)
+
+</details>
+
+<details>
+<summary>Compare the synthetic Spark dataset with the real training data</summary>
 
 <p align="center">
   <img src="docs/images/phase1-synthetic-eda.png" alt="Synthetic 8.1M-Row Dataset Diagnostics" width="100%" />
@@ -371,11 +401,15 @@ MongoDB filters by indexed receipt time before building the chart and the two bo
 
 With the producer running, use `docker compose exec -T dashboard python benchmark.py` to compare ten concurrent reads of the 10-minute window. The benchmark includes MongoDB reads and JSON encoding, warms both paths, alternates order and reports five measured bursts per path. It excludes HTTP and browser rendering.
 
-In a local Windows 11 Docker Desktop run with the simulator active, median burst time fell from **13.79 ms** (13.74–17.48 ms) to **2.57 ms** (2.51–2.68 ms) with shared snapshots. This measures simultaneous readers of the same window. A single viewer polling every two seconds normally gets a fresh calculation. Across 100 recent stored transactions, median Kafka receipt to Spark's `scored_at` timestamp was **2.74 s** and the 95th percentile was **4.23 s**. MongoDB write completion and the next browser refresh add time. These are small demo measurements, not production capacity estimates.
+In a Windows 11 Docker Desktop run, sharing a snapshot cut the median time for ten simultaneous reads by **81%**. A single viewer polling every two seconds normally gets a fresh calculation.
+
+![Median time for ten simultaneous reads of the same window. Independent reads took 13.79 ms, ranging from 13.74 to 17.48 ms. Shared snapshots took 2.57 ms, ranging from 2.51 to 2.68 ms.](docs/images/dashboard-read-times.svg)
+
+**Stream latency** measures a different part of the pipeline. Across 100 stored transactions, the median time from Kafka receipt to Spark's `scored_at` timestamp was **2.74 s** and the 95th percentile was **4.23 s**. MongoDB write completion and the next browser refresh add time. These measurements describe the local demo workload.
 
 ### Model Explainability (SHAP — XGBoost on Real Holdout)
 
-Global feature attribution across a uniform representative sample of 1,500 real-test transactions (`TreeExplainer` in log-odds space, verified max additivity error `8.58e-6`) confirms **`V14`**, **`V4`**, **`V12`**, **`V8`**, **`V1`**, and **`V10`** as the dominant drivers, paired with local waterfall attributions for individual alerts.
+Across 1,500 randomly sampled test payments, **V14, V4 and V12** had the largest average influence on XGBoost scores. The notebook uses `TreeExplainer` to measure each feature’s contribution in log-odds, with a maximum additivity error of `8.58e-6`.
 
 <table>
   <tr>
@@ -384,11 +418,32 @@ Global feature attribution across a uniform representative sample of 1,500 real-
       <sub><strong>Global SHAP Summary</strong> (1,500 representative real-test rows, log-odds)</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/phase1-shap-waterfall-tp.png" alt="XGBoost Local SHAP Waterfall — True Positive Fraud" width="100%" /><br />
-      <sub><strong>Local SHAP Waterfall</strong> (True Positive fraud case, p = 0.7367)</sub>
+      <img src="docs/images/phase1-shap-importance.png" alt="Mean absolute SHAP values rank V14, V4 and V12 highest among individual features" width="100%" /><br />
+      <sub><strong>Average influence</strong> across the same 1,500 payments</sub>
     </td>
   </tr>
 </table>
+
+<details>
+<summary>See how V14, V4 and V12 affect the score</summary>
+
+Each dot represents one payment. A contribution above zero pushes the score toward fraud. In this sample, low V14 and V12 values and high V4 values tend to raise the score.
+
+![SHAP dependence plots for V14, V4 and V12 in the real test sample](docs/images/phase1-shap-dependence.png)
+
+</details>
+
+<details>
+<summary>Compare all four outcomes near the review threshold</summary>
+
+The notebook selected the payment closest to the **0.72954** review threshold in each outcome group. The two fraud cases scored **0.7367** and **0.7142**, placing them on opposite sides of the threshold. Red bars raise the model score and blue bars lower it.
+
+| Actual outcome | Flagged for review | Below the review threshold |
+| --- | --- | --- |
+| Fraud | **Detected fraud · 0.7367** <br> ![SHAP contributions to a correctly flagged fraud](docs/images/phase1-shap-waterfall-tp.png) | **Missed fraud · 0.7142** <br> ![SHAP contributions to a fraud below the threshold](docs/images/phase1-shap-waterfall-fn.png) |
+| Legitimate | **False alarm · 0.7839** <br> ![SHAP contributions to a legitimate payment flagged for review](docs/images/phase1-shap-waterfall-fp.png) | **Correctly unflagged · 0.7085** <br> ![SHAP contributions to a legitimate payment below the threshold](docs/images/phase1-shap-waterfall-tn.png) |
+
+</details>
 
 ---
 
@@ -451,4 +506,14 @@ The [Streaming demo workflow](https://github.com/HassanG04/banking-fraud-stream/
 
 ---
 
-*Disclaimer: The default synthetic model (`Demo MLlib LR v1`) demonstrates real-time streaming architecture and operational review workflows; it does not establish real-world fraud-detection accuracy. Recommended actions are surfaced for human analysts and are never executed automatically. See the [Phase 1 notebook](BigData_Phase1_Fraud_Detection_Improved.ipynb) for held-out real-data evaluations and optional fitted-model export instructions.*
+The default model (`Demo MLlib LR v1`) demonstrates real-time scoring on simulated payments. Analysts decide how to respond to alerts. See the [Phase 1 notebook](BigData_Phase1_Fraud_Detection_Improved.ipynb) for performance on historical transactions.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/aastmt-official.png" />
+    <img src="docs/images/aastmt-emblem.png" height="84" alt="Arab Academy for Science, Technology and Maritime Transport" />
+  </picture>
+  <br />
+  <strong>AASTMT · Big Data Analytics DS413</strong><br />
+  Hassan Gebril and Youssef Ezzat
+</p>

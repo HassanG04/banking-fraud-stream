@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="332" viewBox="0 0 1040 332" role="img" aria-labelledby="title desc">
+  <title id="title">Time to serve ten simultaneous dashboard reads</title>
+  <desc id="desc">Across five runs, the independent median was 13.79 milliseconds and the shared median was 2.57 milliseconds. Shorter bars mean faster reads.</desc>
+  <rect width="1040" height="332" rx="12" fill="#f5f8fb"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#102d4e">
+    <text x="32" y="46" font-size="28" font-weight="700">Time to serve ten simultaneous dashboard reads</text>
+    <text x="32" y="80" font-size="19" fill="#49617a">Five runs per method, all reading the same 10-minute window</text>
+    <g font-size="17" font-weight="700" fill="#49617a">
+      <text x="271" y="127">Median time (ms)</text>
+      <text x="847" y="127">Range (ms)</text>
+    </g>
+    <path d="M271 142V266 M431 142V266 M591 142V266 M751 142V266" fill="none" stroke="#c7d4df" stroke-width="1.5"/>
+    <g font-size="21" font-weight="600">
+      <text x="32" y="180">Independent reads</text>
+      <text x="32" y="245">Shared snapshot</text>
+    </g>
+    <!-- The scale is 32 pixels per millisecond, with a common zero baseline. -->
+    <rect x="271" y="155" width="441.28" height="34" fill="#183f67"/>
+    <rect x="271" y="220" width="82.24" height="34" fill="#087e77"/>
+    <g font-size="22" font-weight="700">
+      <text x="724" y="180">13.79</text>
+      <text x="366" y="245" fill="#086a66">2.57</text>
+    </g>
+    <g font-size="21">
+      <text x="847" y="180">13.74–17.48</text>
+      <text x="847" y="245">2.51–2.68</text>
+    </g>
+    <g font-size="18" fill="#49617a" text-anchor="middle">
+      <text x="271" y="296">0</text>
+      <text x="431" y="296">5</text>
+      <text x="591" y="296">10</text>
+      <text x="751" y="296">15</text>
+    </g>
+  </g>
+</svg>
